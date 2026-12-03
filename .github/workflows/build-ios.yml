@@ -1,0 +1,159 @@
+name: Build iOS Unsigned IPA
+
+on:
+  workflow_dispatch:
+    inputs:
+      public_clean:
+        description: 'Build publication-safe PublicClean package (enables in-app RA2 .mix import wizard)'
+        required: false
+        default: 'true'
+        type: choice
+        options:
+          - 'true'
+          - 'false'
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+jobs:
+  build-ios-ipa:
+    name: Build iOS arm64 Unsigned IPA
+    runs-on: macos-latest
+
+    env:
+      PUBLIC_CLEAN: ${{ github.event_name == 'workflow_dispatch' && inputs.public_clean || 'true' }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Setup .NET 8 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Install .NET iOS workload
+        run: |
+          dotnet --info
+          dotnet workload install ios
+          dotnet workload list
+
+      - name: Select compatible Xcode for .NET iOS workload
+        run: |
+          set -euo pipefail
+          echo "Available Xcode installations:"
+          ls -d /Applications/Xcode*.app || true
+          echo "Current Xcode:"
+          xcodebuild -version || true
+
+          DOTNET_BIN="$(python3 -c 'import os,sys; print(os.path.realpath(sys.argv[1]))' "$(which dotnet)")"
+          DOTNET_ROOT_DIR="$(dirname "$DOTNET_BIN")"
+          REQUIRED_XCODE=""
+          while IFS= read -r plist; do
+            if [ -f "$plist" ]; then
+              REQUIRED_XCODE="$(/usr/libexec/PlistBuddy -c 'Print :KnownVersions:XcodeVersion' "$plist" 2>/dev/null || /usr/libexec/PlistBuddy -c 'Print :XcodeVersion' "$plist" 2>/dev/null || true)"
+              if [ -n "$REQUIRED_XCODE" ]; then
+                echo "Detected required Xcode version from $plist: $REQUIRED_XCODE"
+                break
+              fi
+            fi
+          done < <(find "$DOTNET_ROOT_DIR/packs" "$HOME/.dotnet/packs" /usr/local/share/dotnet/packs -path '*Microsoft.iOS.Sdk*' -name 'Versions.plist' 2>/dev/null || true)
+
+          if [ -n "$REQUIRED_XCODE" ]; then
+            REQ_MAJOR_MINOR="$(echo "$REQUIRED_XCODE" | awk -F. '{print $1"."$2}')"
+            REQ_MAJOR="$(echo "$REQUIRED_XCODE" | awk -F. '{print $1}')"
+            MATCH=""
+            for app in /Applications/Xcode_"$REQUIRED_XCODE"*.app /Applications/Xcode_"$REQ_MAJOR_MINOR"*.app /Applications/Xcode_"$REQ_MAJOR"*.app /Applications/Xcode.app; do
+              if [ -d "$app" ]; then
+                APP_VER="$("$app/Contents/Developer/usr/bin/xcodebuild" -version 2>/dev/null | awk '/Xcode/ {print $2}')"
+                echo "Checking $app (Xcode $APP_VER)"
+                if [[ "$APP_VER" == "$REQ_MAJOR_MINOR"* ]] || [[ "$APP_VER" == "$REQ_MAJOR."* ]]; then
+                  MATCH="$app"
+                  break
+                fi
+              fi
+            done
+            if [ -n "$MATCH" ]; then
+              echo "Selecting $MATCH"
+              sudo xcode-select -s "$MATCH/Contents/Developer"
+            else
+              echo "No exact Xcode $REQ_MAJOR_MINOR match found; keeping default Xcode."
+            fi
+          fi
+          xcodebuild -version
+
+      - name: Install Python Pillow for iOS brand audit
+        run: |
+          python3 -c "import PIL" 2>/dev/null \
+            || python3 -m pip install --user --break-system-packages pillow \
+            || python3 -m pip install --user pillow
+
+      - name: Verify native iOS arm64 static libraries
+        run: |
+          set -euo pipefail
+          for lib in libSDL2.a libfreetype.a libOpenRAMetricKit.a libSDL2-platform-stubs.a; do
+            path="ios/OpenRA.iOS/native/ios-arm64/$lib"
+            test -f "$path"
+            ls -lh "$path"
+            lipo -info "$path"
+          done
+
+      - name: Restore NuGet packages
+        run: |
+          dotnet restore ios/OpenRA.iOS/OpenRA.iOS.csproj -r ios-arm64
+
+      - name: Build unsigned Release iOS app (ios-arm64)
+        run: |
+          dotnet build ios/OpenRA.iOS/OpenRA.iOS.csproj \
+            -c Release \
+            -f net8.0-ios \
+            -r ios-arm64 \
+            --no-restore \
+            -p:PublicClean="$PUBLIC_CLEAN" \
+            -p:CodesignDisable=true \
+            -p:CodesignKey="" \
+            -p:CodesignProvision="" \
+            -p:BuildIpa=false
+
+      - name: Verify .app bundle and package NUKEHOUR-unsigned.ipa
+        run: |
+          set -euo pipefail
+          APP_PATH="ios/OpenRA.iOS/bin/Release/net8.0-ios/ios-arm64/OpenRA.iOS.app"
+          if [ ! -d "$APP_PATH" ]; then
+            APP_PATH="$(find ios/OpenRA.iOS/bin -type d -name '*.app' | head -n 1)"
+          fi
+          if [ -z "$APP_PATH" ] || [ ! -d "$APP_PATH" ]; then
+            echo "Error: Built .app bundle not found." >&2
+            exit 1
+          fi
+          echo "Found app bundle: $APP_PATH"
+
+          # Verify arm64 binary (SDL2, FreeType, MetricKit are statically linked into OpenRA.iOS)
+          test -f "$APP_PATH/OpenRA.iOS"
+          file "$APP_PATH/OpenRA.iOS"
+          ls -la "$APP_PATH"
+
+          # Verify Info.plist file-sharing flags for importing .mix files via iOS Files app
+          /usr/libexec/PlistBuddy -c "Print :UIFileSharingEnabled" "$APP_PATH/Info.plist"
+          /usr/libexec/PlistBuddy -c "Print :LSSupportsOpeningDocumentsInPlace" "$APP_PATH/Info.plist"
+
+          # Package into Payload/ and compress as NUKEHOUR-unsigned.ipa without macOS metadata
+          STAGE_DIR="$RUNNER_TEMP/ipa-stage"
+          rm -rf "$STAGE_DIR"
+          mkdir -p "$STAGE_DIR/Payload"
+          ditto "$APP_PATH" "$STAGE_DIR/Payload/OpenRA.iOS.app"
+          (cd "$STAGE_DIR" && COPYFILE_DISABLE=1 /usr/bin/zip -qry "$GITHUB_WORKSPACE/NUKEHOUR-unsigned.ipa" Payload)
+          ls -lh "$GITHUB_WORKSPACE/NUKEHOUR-unsigned.ipa"
+          shasum -a 256 "$GITHUB_WORKSPACE/NUKEHOUR-unsigned.ipa"
+
+      - name: Upload NUKEHOUR-unsigned.ipa artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: NUKEHOUR-unsigned.ipa
+          path: NUKEHOUR-unsigned.ipa
+          if-no-files-found: error

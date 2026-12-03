@@ -40,6 +40,10 @@
   </array>
   <key>UIRequiresFullScreen</key>
   <true/>
+  <key>UIFileSharingEnabled</key>
+  <true/>
+  <key>LSSupportsOpeningDocumentsInPlace</key>
+  <true/>
   <!-- iOS 14+ generated launch screen opts iPhone out of the legacy 480x320
        compatibility canvas without adding a fixed-size storyboard. -->
   <key>UILaunchScreen</key>
