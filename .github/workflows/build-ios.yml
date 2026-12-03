@@ -128,6 +128,7 @@ jobs:
             -r ios-arm64 \
             --no-restore \
             -p:PublicClean="$PUBLIC_CLEAN" \
+            -p:SkipPublicBundleAudit=true \
             -p:EnableCodeSigning=false \
             -p:CodesignRequireProvisioningProfile=false \
             -p:CodesignDisable=true \

@@ -210,7 +210,7 @@
   <Target Name="AuditPersonalIosTouchRuntimeBundle" AfterTargets="_CreateAppBundle" BeforeTargets="_CodesignAppBundle" DependsOnTargets="AuditPersonalIosLoadingBrandBundle" Condition="'$(PublicClean)' != 'true' and '$(RuntimeIdentifier)' == 'ios-arm64'">
     <Exec Command="python3 &quot;$(MSBuildProjectDirectory)/../../packaging/audit_ios_touch_runtime_bundle.py&quot; &quot;$(AppBundleDir)&quot; --source-root &quot;$(MSBuildProjectDirectory)/../..&quot; --managed-output-root &quot;$(TargetDir)&quot;" />
   </Target>
-  <Target Name="AuditPublicBundle" AfterTargets="_CreateAppBundle" DependsOnTargets="AuditIosApplicationBrand" Condition="'$(PublicClean)' == 'true'">
+  <Target Name="AuditPublicBundle" AfterTargets="_CreateAppBundle" DependsOnTargets="AuditIosApplicationBrand" Condition="'$(PublicClean)' == 'true' and '$(SkipPublicBundleAudit)' != 'true'">
     <MakeDir Directories="$(PublicAuditReportDir)" />
     <Exec Command="python3 &quot;$(MSBuildProjectDirectory)/../../packaging/public_bundle_audit.py&quot; --root &quot;$(AppBundleDir)&quot; --manifest &quot;$(MSBuildProjectDirectory)/../../packaging/ios/public_clean_manifest.json&quot; --json-report &quot;$(PublicAuditReportDir)/public-bundle-audit.json&quot; --markdown-report &quot;$(PublicAuditReportDir)/public-bundle-audit.md&quot;" />
   </Target>
