@@ -28,14 +28,27 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
         with:
           submodules: recursive
 
       - name: Setup .NET 8 SDK
-        uses: actions/setup-dotnet@v4
+        uses: actions/setup-dotnet@v5
         with:
           dotnet-version: '8.0.x'
+
+      - name: Pin .NET 8 SDK via global.json
+        run: |
+          set -euo pipefail
+          dotnet --list-sdks
+          SDK8="$(dotnet --list-sdks | awk '/^8\.0\./ {v=$1} END {print v}')"
+          if [ -z "$SDK8" ]; then
+            echo "Error: No .NET 8.0 SDK found." >&2
+            exit 1
+          fi
+          printf '{"sdk":{"version":"%s","rollForward":"disable"}}\n' "$SDK8" > global.json
+          cat global.json
+          dotnet --version
 
       - name: Install .NET iOS workload
         run: |
